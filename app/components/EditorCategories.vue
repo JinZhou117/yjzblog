@@ -278,7 +278,7 @@ async function remove(id: string, label: string) {
 	const count = props.counts?.[id] ?? 0
 	const { ask } = useConfirm()
 	const message = count > 0
-		? `删除分类「${label}」？里面的 ${count} 篇测评会一起进回收站。`
+		? `删除分类「${label}」？里面的 ${count} 个软件会一起进回收站。`
 		: `删除分类「${label}」？`
 	if (!await ask(message)) return
 	try {
@@ -288,7 +288,7 @@ async function remove(id: string, label: string) {
 		})
 		if (editing.value === id) editing.value = ''
 		reload(data.categories)
-		if (data.trashed > 0) emit('notice', `${data.trashed} 篇测评已进回收站。`, false)
+		if (data.trashed > 0) emit('notice', `${data.trashed} 个软件已进回收站。`, false)
 		emit('removed', id)
 	} catch (error) {
 		fail(error)

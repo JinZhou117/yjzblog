@@ -1,6 +1,8 @@
 <script setup lang="ts">
+defineOptions({ inheritAttrs: false })
+
 const props = defineProps<{
-	to: string
+	to?: string
 	title: string
 	description?: string
 	date?: string
@@ -39,7 +41,7 @@ watch(() => props.site, () => {
 </script>
 
 <template>
-	<NuxtLink class="post-card" :to="to">
+	<NuxtLink v-if="to" v-bind="$attrs" class="post-card" :to="to">
 		<span class="post-main">
 			<strong class="post-title">
 				<img v-if="iconSrc" class="site-icon" :src="iconSrc" alt="" width="18" height="18" referrerpolicy="no-referrer" @error="onIconError">
@@ -53,4 +55,18 @@ watch(() => props.site, () => {
 		</span>
 		<span v-if="badge" class="post-badge">{{ badge }}</span>
 	</NuxtLink>
+	<button v-else v-bind="$attrs" type="button" class="post-card">
+		<span class="post-main">
+			<strong class="post-title">
+				<img v-if="iconSrc" class="site-icon" :src="iconSrc" alt="" width="18" height="18" referrerpolicy="no-referrer" @error="onIconError">
+				{{ title }}
+			</strong>
+			<span v-if="description" class="post-desc">{{ description }}</span>
+			<span class="post-meta">
+				<time v-if="date" :datetime="date">{{ formatDate(date) }}</time>
+				<span v-for="tag in tags" :key="tag" class="tag">{{ tag }}</span>
+			</span>
+		</span>
+		<span v-if="badge" class="post-badge">{{ badge }}</span>
+	</button>
 </template>

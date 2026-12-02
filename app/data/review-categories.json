@@ -10,5 +10,33 @@
 	{
 		"id": "system",
 		"name": "系统"
+	},
+	{
+		"id": "baibao",
+		"name": "百宝"
+	},
+	{
+		"id": "ai-api",
+		"name": "API"
+	},
+	{
+		"id": "ai-skills",
+		"name": "skills"
+	},
+	{
+		"id": "ai-model",
+		"name": "模型"
+	},
+	{
+		"id": "ai-prompt",
+		"name": "提示词"
+	},
+	{
+		"id": "treasure",
+		"name": "宝藏软件"
+	},
+	{
+		"id": "study",
+		"name": "学习"
 	}
 ]

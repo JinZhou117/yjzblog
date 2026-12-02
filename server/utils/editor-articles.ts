@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { H3Event } from 'h3'
+import { forgetReviewOrder, rememberReviewOrder } from './editor-order'
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const verdicts = ['推荐', '可以试试', '不推荐'] as const
@@ -222,6 +223,11 @@ export async function listEntries(kind: EditorKind) {
 				pubDate: entry.pubDate,
 				draft: entry.draft,
 				category: entry.category,
+				tags: entry.tags,
+				software: entry.software,
+				site: entry.site,
+				score: entry.score,
+				verdict: entry.verdict,
 			}
 		}),
 	)
@@ -251,6 +257,7 @@ export async function createEntry(kind: EditorKind, slug: string, input: ReturnT
 	}
 	await mkdir(contentDir(kind), { recursive: true })
 	await writeFile(path, serializeEntry(kind, { slug, ...input }), 'utf8')
+	if (kind === 'reviews') await rememberReviewOrder(slug)
 	return readEntry(kind, slug)
 }
 
@@ -304,6 +311,7 @@ export async function trashEntry(kind: EditorKind, slug: string, categoryName?: 
 	})
 	await rename(from, target.file)
 	await writeFile(target.meta, `${JSON.stringify({ deletedAt: new Date().toISOString(), categoryName: storedName })}\n`, 'utf8')
+	if (kind === 'reviews') await forgetReviewOrder(slug)
 }
 
 export async function listTrash() {
@@ -384,6 +392,7 @@ export async function restoreTrash(kind: EditorKind, slug: string) {
 	await unlink(target.meta).catch((error) => {
 		if (!missingFile(error)) throw error
 	})
+	if (kind === 'reviews') await rememberReviewOrder(slug)
 	const entry = parseEntry(slug, text)
 	return { category: entry.category, categoryName }
 }

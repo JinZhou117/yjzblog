@@ -4,7 +4,7 @@ if (!import.meta.dev) {
 }
 
 const kinds = [
-	{ id: 'reviews', label: '测评', path: '/reviews' },
+	{ id: 'reviews', label: '软件集', path: '/reviews' },
 	{ id: 'articles', label: '博客', path: '/articles' },
 	{ id: 'notes', label: '随记', path: '/notes' },
 ] as const
@@ -18,6 +18,11 @@ type EntrySummary = {
 	pubDate: string
 	draft: boolean
 	category?: string
+	tags?: string[]
+	software?: string
+	site?: string
+	score?: number | null
+	verdict?: string
 }
 
 type Entry = EntrySummary & {
@@ -39,12 +44,14 @@ type TrashItem = EntrySummary & {
 	deletedAt: string
 }
 
-const kind = ref<Kind>('articles')
+const kind = ref<Kind>('reviews')
 const editorOpen = ref(false)
 const trashOpen = ref(false)
 const listCategory = ref('all')
+const query = ref('')
 const entryMenu = ref<{ slug: string; title: string; x: number; y: number } | null>(null)
 
+const reviewGrid = ref<HTMLElement | null>(null)
 const reviewCategories = ref<{ id: string; name: string }[]>([])
 const entries = ref<EntrySummary[]>([])
 const trashItems = ref<TrashItem[]>([])
@@ -68,10 +75,22 @@ const existing = ref(false)
 const status = ref('')
 const statusError = ref(false)
 
-const current = computed(() => kinds.find((item) => item.id === kind.value) ?? kinds[1])
+const current = computed(() => kinds.find((item) => item.id === kind.value) ?? kinds[0])
 const visibleEntries = computed(() => {
-	if (kind.value !== 'reviews' || listCategory.value === 'all') return entries.value
-	return entries.value.filter((entry) => (entry.category ?? '') === listCategory.value)
+	let list = entries.value
+	if (kind.value === 'reviews' && listCategory.value !== 'all') {
+		list = list.filter((entry) => (entry.category ?? '') === listCategory.value)
+	}
+	if (kind.value !== 'reviews') return list
+	const keyword = query.value.trim().toLowerCase()
+	if (!keyword) return list
+	return list.filter((entry) => {
+		const haystack = [entry.title, entry.description, entry.software, ...(entry.tags ?? [])]
+			.filter(Boolean)
+			.join('\n')
+			.toLowerCase()
+		return haystack.includes(keyword)
+	})
 })
 const categoryCounts = computed(() => {
 	const counts: Record<string, number> = {}
@@ -180,6 +199,7 @@ async function switchKind(next: Kind) {
 	if (next === kind.value) return
 	kind.value = next
 	listCategory.value = 'all'
+	query.value = ''
 	editorOpen.value = false
 	closeEntryMenu()
 	blank()
@@ -307,8 +327,219 @@ async function remove() {
 	await removeEntry(slug.value, title.value || slug.value)
 }
 
+const dragSlug = ref('')
+const cardGhost = ref<{ title: string; x: number; y: number; width: number; height: number; tilt: number; lift: boolean; settling: boolean } | null>(null)
+let cardPointer: { slug: string; x: number; y: number } | null = null
+let cardGrabbed: { left: number; top: number } | null = null
+let cardSnapshot: string[] | null = null
+let cardMoved = false
+let lastCardX = 0
+let cardFlip = 0
+let cardSettle = 0
+
+function cardRest(node: HTMLElement) {
+	const rect = node.getBoundingClientRect()
+	const raw = getComputedStyle(node).transform
+	const shift = raw && raw !== 'none' ? new DOMMatrix(raw) : new DOMMatrix()
+	return {
+		left: rect.left - shift.m41,
+		top: rect.top - shift.m42,
+		right: rect.right - shift.m41,
+		bottom: rect.bottom - shift.m42,
+		width: rect.width,
+		height: rect.height,
+	}
+}
+
+function cardTarget(x: number, y: number) {
+	const cards = [...(reviewGrid.value?.querySelectorAll<HTMLElement>('[data-slug]') ?? [])]
+	let target = cards.length
+	for (let index = 0; index < cards.length; index += 1) {
+		const rect = cardRest(cards[index])
+		const passed = y > rect.bottom - 2 || (y >= rect.top && x > rect.left + rect.width / 2)
+		if (!passed) {
+			target = index
+			break
+		}
+	}
+	const from = visibleEntries.value.findIndex((item) => item.slug === dragSlug.value)
+	if (from > -1 && from < target) target -= 1
+	return Math.max(0, target)
+}
+
+async function slideCards(target: number) {
+	const visible = visibleEntries.value
+	const from = visible.findIndex((item) => item.slug === dragSlug.value)
+	if (!reviewGrid.value || from < 0 || from === target) return
+	const token = ++cardFlip
+	const before = new Map<string, { left: number; top: number }>()
+	for (const node of reviewGrid.value.querySelectorAll<HTMLElement>('[data-slug]')) {
+		const slugName = node.dataset.slug
+		if (!slugName) continue
+		const rect = node.getBoundingClientRect()
+		before.set(slugName, { left: rect.left, top: rect.top })
+		node.getAnimations().forEach((anim) => anim.cancel())
+	}
+	const nextVisible = visible.slice()
+	const [item] = nextVisible.splice(from, 1)
+	nextVisible.splice(target, 0, item)
+	const queue = nextVisible.slice()
+	const moving = new Set(visible.map((entry) => entry.slug))
+	entries.value = entries.value.map((entry) => (moving.has(entry.slug) ? queue.shift() ?? entry : entry))
+	await nextTick()
+	if (token !== cardFlip || !reviewGrid.value) return
+	for (const node of reviewGrid.value.querySelectorAll<HTMLElement>('[data-slug]')) {
+		const slugName = node.dataset.slug
+		const prev = slugName ? before.get(slugName) : undefined
+		if (!prev) continue
+		const rect = node.getBoundingClientRect()
+		const dx = prev.left - rect.left
+		const dy = prev.top - rect.top
+		if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
+		node.animate(
+			[{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+			{ duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+		)
+	}
+}
+
+function clearCardDrag() {
+	document.body.classList.remove('is-grabbing')
+	cardPointer = null
+	cardGrabbed = null
+	dragSlug.value = ''
+	cardGhost.value = null
+}
+
+function cancelCardDrag() {
+	if (cardSnapshot) {
+		const bySlug = new Map(entries.value.map((entry) => [entry.slug, entry]))
+		entries.value = cardSnapshot.map((slugName) => bySlug.get(slugName)).filter((entry): entry is EntrySummary => Boolean(entry))
+	}
+	cardSnapshot = null
+	cardMoved = false
+	cardFlip += 1
+	cardSettle += 1
+	clearCardDrag()
+}
+
+async function commitCardDrag() {
+	const previous = cardSnapshot
+	cardSnapshot = null
+	if (!previous) return
+	const next = entries.value.map((entry) => entry.slug)
+	if (next.join('\n') === previous.join('\n')) return
+	try {
+		await $fetch('/api/editor/review-order', { method: 'PUT', headers, body: { slugs: next } })
+	} catch (error) {
+		const bySlug = new Map(entries.value.map((entry) => [entry.slug, entry]))
+		entries.value = previous.map((slugName) => bySlug.get(slugName)).filter((entry): entry is EntrySummary => Boolean(entry))
+		showNotice(messageOf(error, '顺序没保存'), true)
+	}
+}
+
+function onCardPointerDown(entry: EntrySummary, event: PointerEvent) {
+	if (event.button !== 0) return
+	cardSettle += 1
+	cardMoved = false
+	const row = event.currentTarget as HTMLElement
+	try {
+		row.setPointerCapture?.(event.pointerId)
+	} catch {
+		/* 合成事件没有真实指针，仍然按坐标排序。 */
+	}
+	dragSlug.value = ''
+	cardPointer = { slug: entry.slug, x: event.clientX, y: event.clientY }
+}
+
+function onCardPointerMove(event: PointerEvent) {
+	if (!cardPointer) return
+	const moved = Math.abs(event.clientX - cardPointer.x) + Math.abs(event.clientY - cardPointer.y)
+	if (!dragSlug.value && moved < 4) return
+	if (!dragSlug.value) {
+		const row = reviewGrid.value?.querySelector<HTMLElement>(`[data-slug="${cardPointer.slug}"]`)
+		const rect = row?.getBoundingClientRect()
+		const item = entries.value.find((entry) => entry.slug === cardPointer?.slug)
+		if (!rect || !item) return
+		document.body.classList.add('is-grabbing')
+		cardSnapshot = entries.value.map((entry) => entry.slug)
+		cardGrabbed = { left: rect.left, top: rect.top }
+		lastCardX = event.clientX
+		dragSlug.value = cardPointer.slug
+		cardGhost.value = {
+			title: item.title || item.slug,
+			x: rect.left,
+			y: rect.top,
+			width: rect.width,
+			height: rect.height,
+			tilt: 0,
+			lift: true,
+			settling: false,
+		}
+	}
+	if (!cardGhost.value || !cardGrabbed || !cardPointer) return
+	cardMoved = true
+	const velocity = event.clientX - lastCardX
+	lastCardX = event.clientX
+	const tilt = Math.max(-8, Math.min(8, cardGhost.value.tilt * 0.55 + velocity * 0.45))
+	cardGhost.value = {
+		...cardGhost.value,
+		x: cardGrabbed.left + event.clientX - cardPointer.x,
+		y: cardGrabbed.top + event.clientY - cardPointer.y,
+		tilt,
+	}
+	void slideCards(cardTarget(event.clientX, event.clientY))
+}
+
+function onCardPointerUp() {
+	const dragged = dragSlug.value
+	const didDrag = cardMoved
+	cardPointer = null
+	cardGrabbed = null
+	const row = dragged ? reviewGrid.value?.querySelector<HTMLElement>(`[data-slug="${dragged}"]`) : null
+	if (cardGhost.value && row) {
+		const rect = cardRest(row)
+		const token = ++cardSettle
+		cardGhost.value = { ...cardGhost.value, x: rect.left, y: rect.top, tilt: 0, lift: false, settling: true }
+		window.setTimeout(() => {
+			if (cardSettle === token) clearCardDrag()
+		}, 200)
+	} else {
+		clearCardDrag()
+	}
+	if (dragged) void commitCardDrag()
+	else if (!didDrag) cardMoved = false
+}
+
+function onCardClick(slugName: string) {
+	if (cardMoved) {
+		cardMoved = false
+		return
+	}
+	void openEntry(slugName)
+}
+
+function reviewTags(entry: EntrySummary) {
+	return entry.draft ? ['草稿', ...(entry.tags ?? [])] : (entry.tags ?? [])
+}
+
+function reviewBadge(entry: EntrySummary) {
+	if (entry.score == null) return undefined
+	return `${formatScore(entry.score)} ${entry.verdict ?? ''}`.trim()
+}
+
+function reviewEmpty() {
+	if (entries.value.length === 0) return '软件集还是空的。'
+	if (query.value.trim()) return '没有找到相关软件。'
+	return '这个分类下还没有软件。'
+}
+
 function onEditorKey(event: KeyboardEvent) {
 	if (event.key !== 'Escape') return
+	if (dragSlug.value || cardPointer) {
+		cancelCardDrag()
+		return
+	}
 	if (useConfirm().pending.value) return
 	if (document.activeElement?.closest('.editor-categories')) return
 	if (entryMenu.value) {
@@ -326,6 +557,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+	cancelCardDrag()
 	window.removeEventListener('click', closeEntryMenu)
 	window.removeEventListener('scroll', closeEntryMenu, true)
 	window.removeEventListener('keydown', onEditorKey)
@@ -369,7 +601,7 @@ reviewCategories.value = categoryData.categories
 			</nav>
 		</div>
 		<p v-if="notice" class="editor-notice" :class="{ 'is-error': noticeError }">{{ notice }}</p>
-		<div v-if="kind === 'reviews' && !trashOpen" class="editor-categories" aria-label="测评分类">
+		<div v-if="kind === 'reviews' && !trashOpen" class="editor-categories" aria-label="软件集分类">
 			<button type="button" :class="{ 'is-active': listCategory === 'all' }" @click="pickCategory('all')">全部</button>
 			<EditorCategories
 				v-model="reviewCategories"
@@ -379,6 +611,7 @@ reviewCategories.value = categoryData.categories
 				@removed="onCategoryRemoved"
 				@notice="showNotice"
 			/>
+			<input v-model="query" class="list-search" type="search" placeholder="搜索" aria-label="搜索软件">
 		</div>
 		<div v-if="trashOpen" class="editor-cards">
 			<p v-if="trashItems.length === 0" class="hint editor-cards-empty">回收站是空的。</p>
@@ -391,6 +624,28 @@ reviewCategories.value = categoryData.categories
 					<button type="button" class="danger" @click="purgeItem(item)">彻底删除</button>
 				</div>
 			</article>
+		</div>
+		<div v-else-if="kind === 'reviews'" ref="reviewGrid" class="review-grid">
+			<button type="button" class="editor-card is-new" @click="startNew">新建软件集</button>
+			<p v-if="visibleEntries.length === 0" class="hint editor-cards-empty">{{ reviewEmpty() }}</p>
+			<PostCard
+				v-for="entry in visibleEntries"
+				:key="entry.slug"
+				:data-slug="entry.slug"
+				:class="{ 'is-current': editorOpen && existing && entry.slug === slug, 'is-placeholder': dragSlug === entry.slug }"
+				:title="entry.title || entry.slug"
+				:description="entry.description"
+				:date="entry.pubDate"
+				:tags="reviewTags(entry)"
+				:site="entry.site"
+				:badge="reviewBadge(entry)"
+				@pointerdown="onCardPointerDown(entry, $event)"
+				@pointermove="onCardPointerMove"
+				@pointerup="onCardPointerUp"
+				@pointercancel="onCardPointerUp"
+				@click="onCardClick(entry.slug)"
+				@contextmenu.prevent="openEntryMenu(entry, $event)"
+			/>
 		</div>
 		<div v-else class="editor-cards">
 			<button type="button" class="editor-card is-new" @click="startNew">新建{{ current.label }}</button>
@@ -459,5 +714,19 @@ reviewCategories.value = categoryData.categories
 		<div v-if="entryMenu" class="category-menu" :style="{ left: `${entryMenu.x}px`, top: `${entryMenu.y}px` }" @click.stop>
 			<button type="button" class="danger" @click="removeEntry(entryMenu.slug, entryMenu.title)">删除</button>
 		</div>
+		<Teleport to="body">
+			<div
+				v-if="cardGhost"
+				class="review-ghost"
+				:class="{ 'is-settling': cardGhost.settling }"
+				:style="{
+					left: `${cardGhost.x}px`,
+					top: `${cardGhost.y}px`,
+					width: `${cardGhost.width}px`,
+					height: `${cardGhost.height}px`,
+					transform: `scale(${cardGhost.lift ? 1.04 : 1}) rotate(${cardGhost.tilt}deg)`,
+				}"
+			>{{ cardGhost.title }}</div>
+		</Teleport>
 	</div>
 </template>

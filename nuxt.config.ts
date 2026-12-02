@@ -11,13 +11,14 @@ export default defineNuxtConfig({
 		},
 	},
 	app: {
+		buildAssetsDir: '/nuxt/',
 		head: {
 			htmlAttrs: { lang: 'zh-CN' },
 			title: '软件笔记',
 			titleTemplate: '%s · 软件笔记',
 			meta: [
-				{ name: 'description', content: '软件测评、博客，和一些随便写写。' },
-				{ name: 'theme-color', content: '#6f86e8' },
+				{ name: 'description', content: '软件集、博客，和一些随便写写。' },
+				{ name: 'theme-color', content: '#80b155' },
 			],
 			script: [
 				{
@@ -27,10 +28,35 @@ export default defineNuxtConfig({
 			],
 		},
 	},
+	experimental: {
+		payloadExtraction: false,
+	},
 	nitro: {
 		prerender: {
 			crawlLinks: true,
 			ignore: ['/editor'],
+		},
+	},
+	hooks: {
+		async close() {
+			const { cp, readdir, readFile, writeFile, stat } = await import('node:fs/promises')
+			const { join } = await import('node:path')
+			const root = join(process.cwd(), '.output', 'public')
+			const from = join(root, '__nuxt_content')
+			try {
+				await stat(from)
+			} catch {
+				return
+			}
+			await cp(from, join(root, 'nuxt-content'), { recursive: true })
+			const assets = join(root, 'nuxt')
+			for (const name of await readdir(assets)) {
+				if (!name.endsWith('.js')) continue
+				const file = join(assets, name)
+				const text = await readFile(file, 'utf8')
+				if (!text.includes('__nuxt_content')) continue
+				await writeFile(file, text.replaceAll('__nuxt_content', 'nuxt-content'))
+			}
 		},
 	},
 })

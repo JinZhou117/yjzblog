@@ -7,7 +7,7 @@ const { data: page } = await useAsyncData(() => `review-${slug.value}`, () =>
 )
 
 if (!page.value || !isPublic(page.value)) {
-	throw createError({ statusCode: 404, statusMessage: '找不到这篇测评', fatal: true })
+	throw createError({ statusCode: 404, statusMessage: '找不到这个软件', fatal: true })
 }
 
 useSeoMeta({
@@ -47,7 +47,7 @@ watch(() => page.value?.site, () => {
 
 <template>
 	<article v-if="page" class="sheet">
-		<NuxtLink class="back" to="/reviews">全部测评</NuxtLink>
+		<NuxtLink class="back" to="/reviews">软件集</NuxtLink>
 		<div class="review-hero" :class="{ 'is-plain': page.score == null }">
 			<p v-if="page.score != null" class="score" :data-verdict="page.verdict">{{ formatScore(page.score) }}</p>
 			<h1>
