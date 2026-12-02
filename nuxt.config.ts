@@ -38,6 +38,27 @@ export default defineNuxtConfig({
 		},
 	},
 	hooks: {
+		async 'prerender:routes'(ctx) {
+			const { readdir, readFile } = await import('node:fs/promises')
+			const { join } = await import('node:path')
+			for (const dir of ['reviews', 'articles', 'notes', 'recommendations']) {
+				const folder = join(process.cwd(), 'content', dir)
+				let names: string[] = []
+				try {
+					names = await readdir(folder)
+				} catch {
+					continue
+				}
+				for (const name of names) {
+					if (!name.endsWith('.md')) continue
+					const text = await readFile(join(folder, name), 'utf8')
+					const end = text.startsWith('---') ? text.indexOf('\n---', 3) : -1
+					const front = end > 0 ? text.slice(0, end) : ''
+					if (/^draft:\s*true\s*$/m.test(front)) continue
+					ctx.routes.add(`/${dir}/${name.slice(0, -3)}`)
+				}
+			}
+		},
 		async close() {
 			const { cp, readdir, readFile, writeFile, stat } = await import('node:fs/promises')
 			const { join } = await import('node:path')
